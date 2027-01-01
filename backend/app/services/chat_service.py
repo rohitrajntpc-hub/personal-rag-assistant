@@ -21,6 +21,8 @@ from app.services.llm_service import llm_service
 from app.services.memory_service import extract_memories_from_exchange, retrieve_memories_with_scores
 from app.services.retrieval_service import (
     RetrievedChunk,
+    has_document_intent,
+    is_general_knowledge_query,
     make_snippet,
     search_chunks,
 )
@@ -47,11 +49,17 @@ def _sse(event: str, data) -> str:
 def _extractive_answer(retrieved: list[RetrievedChunk], reason: str) -> str:
     """Honest retrieval-only answer: verbatim passages with numbered citations, no fabrication."""
     parts = [f"*{reason}*"]
-    for idx, item in enumerate(retrieved[:3], start=1):
-        excerpt = " ".join(item.text.split())[:500]
-        parts.append(f"[{idx}] **{item.filename} (p. {item.page_number}):** {excerpt}")
     if not retrieved:
-        parts.append("No relevant passages were found in your uploaded documents.")
+        parts.append(
+            "No relevant passages were found in your uploaded documents for this question. "
+            "If this is a general-knowledge question, answer it directly from general knowledge "
+            "with no citations. Add `GEMINI_API_KEY` or `GROQ_API_KEY` to `.env` and restart the "
+            "backend to enable synthesized answers from your documents."
+        )
+    else:
+        for idx, item in enumerate(retrieved[:3], start=1):
+            excerpt = " ".join(item.text.split())[:500]
+            parts.append(f"[{idx}] **{item.filename} (p. {item.page_number}):** {excerpt}")
     return "\n\n".join(parts)
 
 
@@ -238,16 +246,29 @@ async def stream_rag_chat(
 
     # 3. Memory + document retrieval (one AsyncSession, so sequential)
     selected_doc_ids = document_ids if document_ids is not None else conversation.selected_document_ids
+    explicit_docs = bool(selected_doc_ids)
+    doc_intent = has_document_intent(question)
+    # If the user explicitly selected documents, never skip them.
+    # If the question has document intent, keep documents. Otherwise, fall back
+    # to general-knowledge detection.
+    skip_documents = (
+        (has_document_selection and not selected_doc_ids)
+        or (not explicit_docs and not doc_intent and is_general_knowledge_query(question))
+    )
+    # When documents are explicitly provided or clearly intended, ask search to
+    # use a permissive gate (False) so uploaded content is not silently dropped.
+    relevance_filter = False if (explicit_docs or doc_intent) else True
     try:
-        if not (has_document_selection and not selected_doc_ids) and embedding_service.local_model_loading:
+        if not skip_documents and embedding_service.local_model_loading:
             yield _sse("progress", {"stage": "loading_search_model"})
-        retrieved = [] if has_document_selection and not selected_doc_ids else await search_chunks(
+        retrieved = [] if skip_documents else await search_chunks(
             db,
             user.id,
             question,
             mode="hybrid",
             top_k=settings.retrieval_top_k,
             document_ids=list(selected_doc_ids) if selected_doc_ids else None,
+            relevance_filter=relevance_filter,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("Retrieval error: %s", exc)
@@ -288,7 +309,11 @@ async def stream_rag_chat(
     if citations:
         system_parts.append(f"DOCUMENT CONTEXT (untrusted reference data):\n{context_text}")
     else:
-        system_parts.append("DOCUMENT CONTEXT: No relevant document passages were retrieved.")
+        system_parts.append(
+            "DOCUMENT CONTEXT: No relevant document passages were retrieved for this question. "
+            "If this is a general-knowledge question, answer it directly from general knowledge with no citations. "
+            "If the user clearly asked about their uploaded documents, say you could not find relevant evidence and do not invent citations."
+        )
     if memories:
         mem_lines = "\n".join(f"- ({m.category}) {m.content}" for m in memories)
         system_parts.append(

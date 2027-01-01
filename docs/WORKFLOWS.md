@@ -5,7 +5,7 @@ Companion to [ARCHITECTURE.md](ARCHITECTURE.md) (tree + diagrams), [DEPLOYMENT.m
 ## 1) Local development workflow
 
 ```powershell
-cd <path-to-clone>
+# Run from the repository root.
 docker compose up -d                         # pgvector Postgres (5433) + Redis (6379)
 # .venv: Python 3.11 with backend[dev]; frontend: npm ci
 cd backend
@@ -23,7 +23,7 @@ All QA runs must use `rag_assistant_test*` databases, Redis DB `15`, and empty L
 
 ```powershell
 # Backend lint + full pytest
-cd <path-to-clone>\backend
+cd backend
 & ..\.venv\Scripts\python.exe -m ruff check app alembic
 $env:RAG_TEST_DATABASE_URL='postgresql+asyncpg://rag:rag@127.0.0.1:5433/rag_assistant_test_qa'
 $env:REDIS_URL='redis://127.0.0.1:6379/15'
@@ -38,7 +38,7 @@ npx playwright test --reporter=line
 
 Guardrails: pytest `conftest.py` and `playwright.config.ts` refuse non-test DB names. Playwright defaults to `8101`/`5176`, `rag_assistant_test_e2e`, `uploads/qa_e2e`, `reuseExistingServer: false`. Playwright uses a separate `node_modules/.vite-e2e` cache so the dev server on `5173` can stay running. It uses the project virtual environment by default, or the interpreter specified by `E2E_PYTHON`. Install Chromium with `npx playwright install chromium` on a fresh checkout.
 
-`pip-audit --requirement requirements.txt` and `npm audit --omit=dev` are additional dependency checks; CI runs them (pip-audit advisory until known transitive advisories are resolved).
+CI checks the installed Python environment with `pip-audit --local` and the frontend production dependencies with `npm audit --omit=dev`. Python audit findings are advisory in CI.
 
 ## 3) Migration workflow
 
@@ -52,7 +52,7 @@ Migrations live in `backend/alembic/versions/0001_initial.py` .. `0006_chat_summ
 
 **How to check the live DB's Alembic version (read-only, safe):**
 ```powershell
-cd <path-to-clone>\backend
+cd backend
 # Option A — with the live DATABASE_URL_SYNC exported (no .env edit needed):
 $env:DATABASE_URL_SYNC='postgresql+psycopg://<user>:<password>@<host>:5432/<db>'
 & ..\.venv\Scripts\alembic.exe current
@@ -72,7 +72,7 @@ Never run `alembic upgrade head` against a live DB without explicit approval and
 
 **Uploads & model cache persistence:** Render persistent disk `/var/data` (`UPLOAD_DIR=/var/data/uploads`, `HF_HOME=/var/data/hf-cache`, `HUGGINGFACE_HUB_CACHE=/var/data/hf-cache/hub`, 5 GB); Docker named volumes `rag_uploads` and `rag_models`. The local sentence-transformers model is downloaded to `HF_HOME` on first boot (~30–180 s) — allow a long health-check `start_period` (`180s` in Compose).
 
-**Required manual setup on Render (dashboard, never in `render.yaml`):** `JWT_SECRET` (unique 32+ chars), `GROQ_API_KEY`, `CORS_ORIGINS` (exact frontend origin), `APP_BASE_URL`, SMTP vars (`SMTP_HOST`, `SMTP_FROM`, …), `TRUSTED_PROXY_IPS` (Render proxy CIDRs), `GEMINI_API_KEY` only if enabling Gemini. `render.yaml` does **not** set `GEMINI_CHAT_ENABLED`, whose default is `true`; explicitly set `GEMINI_CHAT_ENABLED=false` in the dashboard to keep Gemini chat disabled unless approved.
+**Required manual setup on Render (dashboard, never in `render.yaml`):** `JWT_SECRET` (unique 32+ chars), `GROQ_API_KEY`, `CORS_ORIGINS` (exact frontend origin), `APP_BASE_URL`, SMTP vars (`SMTP_HOST`, `SMTP_FROM`, …), `TRUSTED_PROXY_IPS` (Render proxy CIDRs), `GEMINI_API_KEY` only if enabling Gemini. Keep `GEMINI_CHAT_ENABLED=false` unless explicitly approved.
 
 ```mermaid
 flowchart LR

@@ -11,7 +11,11 @@ from langgraph.graph import END, START, StateGraph
 from app.core.config import settings
 from app.db.base import AsyncSessionLocal
 from app.services.llm_service import LLMError, llm_service
-from app.services.retrieval_service import search_chunks
+from app.services.retrieval_service import (
+    has_document_intent,
+    is_general_knowledge_query,
+    search_chunks,
+)
 
 
 class AgentState(TypedDict, total=False):
@@ -161,12 +165,29 @@ async def node_retrieve(state: AgentState) -> dict:
     started = time.perf_counter()
     findings = list(state.get("findings", []))
     seen_chunks = {f["chunk_id"] for f in findings}
+    seen_text = {(f["document_id"], " ".join(f["text"].lower().split())[:120]) for f in findings}
+    page_counts: dict[tuple[str, int], int] = {}
+    for f in findings:
+        key = (f["document_id"], f["page_number"])
+        page_counts[key] = page_counts.get(key, 0) + 1
     queries = state.get("queries", [state.get("task", "")])
     iterations = state.get("iterations", 0)
     logs = list(state.get("tool_logs", []))
 
+    explicit_docs = bool(state.get("document_ids"))
+    doc_intent = has_document_intent(state.get("task", ""))
+    skip_documents = not explicit_docs and not doc_intent and is_general_knowledge_query(state.get("task", ""))
+    if skip_documents:
+        logs.append({
+            "tool": "grounding",
+            "args": {"decision": "general_knowledge"},
+            "status": "ok",
+            "result_summary": "General concept question; skipped document retrieval.",
+            "duration_ms": 0,
+            "timestamp": _utc_iso(),
+        })
     async with AsyncSessionLocal() as db:
-        for q in queries[:2]:
+        for q in ([] if skip_documents else queries[:2]):
             try:
                 results = await search_chunks(
                     db,
@@ -175,6 +196,7 @@ async def node_retrieve(state: AgentState) -> dict:
                     mode="hybrid",
                     top_k=5,
                     document_ids=state.get("document_ids") or None,
+                    relevance_filter=False if (explicit_docs or doc_intent) else True,
                 )
                 logs_entry = await _log_tool(
                     {**state, "tool_logs": logs},
@@ -186,18 +208,25 @@ async def node_retrieve(state: AgentState) -> dict:
                 )
                 logs.append(logs_entry)
                 for r in results:
-                    if r.chunk_id not in seen_chunks:
-                        seen_chunks.add(r.chunk_id)
-                        findings.append(
-                            {
-                                "chunk_id": r.chunk_id,
-                                "document_id": r.document_id,
-                                "filename": r.filename,
-                                "page_number": r.page_number,
-                                "text": r.text,
-                                "score": r.score,
-                            }
-                        )
+                    page_key = (r.document_id, r.page_number)
+                    if page_counts.get(page_key, 0) >= 2:
+                        continue
+                    text_key = (r.document_id, " ".join(r.text.lower().split())[:120])
+                    if r.chunk_id in seen_chunks or text_key in seen_text:
+                        continue
+                    seen_chunks.add(r.chunk_id)
+                    seen_text.add(text_key)
+                    page_counts[page_key] = page_counts.get(page_key, 0) + 1
+                    findings.append(
+                        {
+                            "chunk_id": r.chunk_id,
+                            "document_id": r.document_id,
+                            "filename": r.filename,
+                            "page_number": r.page_number,
+                            "text": r.text,
+                            "score": r.score,
+                        }
+                    )
             except Exception as exc:  # noqa: BLE001
                 logs.append(
                     {
@@ -350,10 +379,18 @@ async def node_synthesize(state: AgentState) -> dict:
         instruction = (
             "Help the user with a productivity task using their knowledge base and memory context. Be concrete and cite sources."
         )
+    elif findings:
+        instruction = (
+            "Synthesize an answer to the task from the retrieved passages. Cite sources like [1] "
+            "immediately after each document-grounded claim. If the task is a general concept question "
+            "that these passages do not actually cover, answer that part from general knowledge WITHOUT "
+            "citations and state that no uploaded document supported it."
+        )
     else:
         instruction = (
-            "Synthesize an answer to the task strictly from the retrieved passages. Cite sources like [1]. "
-            "If passages are insufficient, say so clearly."
+            "No relevant document passages were found. If this is a general-knowledge question, answer "
+            "it directly and clearly without any citations. Otherwise say that no matching passages were "
+            "found in the user's documents. Never invent citations or source names."
         )
 
     prompt_parts = [f"Task: {task}"]

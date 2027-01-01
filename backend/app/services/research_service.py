@@ -13,7 +13,12 @@ from app.core.observability import screen_untrusted_text
 from app.models import AgentExecution, Document, ResearchReport, User
 from app.services.chat_service import build_citations_and_context
 from app.services.llm_service import LLMError, llm_service
-from app.services.retrieval_service import search_chunks
+from app.services.retrieval_service import (
+    RetrievedChunk,
+    has_document_intent,
+    is_general_knowledge_query,
+    search_chunks,
+)
 from app.services.verification_service import verify_answer
 
 
@@ -111,7 +116,18 @@ async def run_research(
     async def _run() -> None:
         nonlocal cancelled_reason
         tool_calls = 0
+        doc_intent = has_document_intent(question)
+        skip_documents = (
+            not owned_doc_ids
+            and not doc_intent
+            and is_general_knowledge_query(question)
+        )
+        page_counts: dict[tuple[str, int], int] = {}
         for step, q in enumerate(queries, start=1):
+            if skip_documents:
+                await log("grounding", {"decision": "general_knowledge"}, "ok",
+                          "General concept question; skipped document retrieval.", time.perf_counter())
+                break
             if tool_calls >= cap_tools:
                 gaps.append("Stopped: research tool-call limit reached.")
                 break
@@ -120,15 +136,20 @@ async def run_research(
                 chunks = await search_chunks(
                     db, user.id, q, mode="hybrid", top_k=5,
                     document_ids=owned_doc_ids or None,
+                    relevance_filter=False if (owned_doc_ids or doc_intent) else True,
                 )
                 tool_calls += 1
                 added = 0
                 for c in chunks:
                     if c.chunk_id in seen:
                         continue
+                    page_key = (c.document_id, c.page_number)
+                    if page_counts.get(page_key, 0) >= 2:
+                        continue
                     seen.add(c.chunk_id)
                     c = type(c)(**{**c.__dict__, "text": screen_untrusted_text(c.text).sanitized_text})
                     gathered.append(c)
+                    page_counts[page_key] = page_counts.get(page_key, 0) + 1
                     added += 1
                 await log("hybrid_search", {"step": step, "query": q}, "ok",
                           f"Found {len(chunks)} passage(s), {added} new", t0)
@@ -136,7 +157,7 @@ async def run_research(
                 tool_calls += 1
                 await log("hybrid_search", {"step": step, "query": q}, "error", str(exc), t0)
 
-        if not gathered:
+        if not any(isinstance(c, RetrievedChunk) for c in gathered) and not skip_documents:
             gaps.append("No relevant passages were found in the selected documents.")
 
         # Optional web research (approval-gated, no paid dependency)
@@ -172,8 +193,6 @@ async def run_research(
         await log("guard", {"timeout_seconds": timeout_s}, "timeout", "Research timeout reached", time.perf_counter())
 
     # Separate real RetrievedChunk objects from web dicts
-    from app.services.retrieval_service import RetrievedChunk
-
     doc_chunks = [c for c in gathered if isinstance(c, RetrievedChunk)]
     web_items = [c for c in gathered if isinstance(c, dict)]
     context_text, citations = build_citations_and_context(doc_chunks[:12])
@@ -186,20 +205,45 @@ async def run_research(
     for w in web_items[:5]:
         evidence_lines.append(f"[web] {w.get('filename', 'Web')}: {_extract_text(w.get('text', ''))}")
 
+    if not doc_chunks and not web_items:
+        gaps.append(
+            "No relevant document evidence was used for this question. "
+            "Any general-knowledge statements below come from the model, not from your uploaded files."
+        )
+
     answer = ""
     synthesis_mode = "extractive"
-    if llm_service.is_configured() and doc_chunks:
-        prompt = (
-            f"Research question: {question}\n\n"
-            "Write a grounded research report in Markdown with sections: Executive summary, Findings, "
-            "Gaps / limitations, and Sources. Cite document evidence as [n]. "
-            "Do not invent facts not supported by evidence.\n\n"
-            f"Evidence:\n{chr(10).join(evidence_lines[:12])}"
-        )
+    if llm_service.is_configured():
+        if evidence_lines:
+            prompt = (
+                f"Research question: {question}\n\n"
+                "Write a research report in Markdown with sections: Executive summary, Findings, "
+                "Gaps / limitations, and Sources. Cite document evidence as [n] immediately after each "
+                "document-grounded claim. If the question is a general concept question not actually "
+                "covered by the evidence, answer that part from general knowledge WITHOUT citations and "
+                "say clearly that no uploaded document supported it. Never invent citations.\n\n"
+                f"Evidence:\n{chr(10).join(evidence_lines[:12])}"
+            )
+            system = (
+                "You are a careful research assistant. Ground document claims strictly in the provided "
+                "evidence; answer general concept questions honestly without fabricating source citations."
+            )
+        else:
+            prompt = (
+                f"Research question: {question}\n\n"
+                "Write a clear research report in Markdown with sections: Executive summary, Findings, "
+                "Gaps / limitations, and Sources. No document evidence was provided, so answer from "
+                "general knowledge only. Use 'Sources: None (general model knowledge)' and do NOT "
+                "invent file names, page numbers, or [n] citations."
+            )
+            system = (
+                "You are a careful research assistant. Answer from general knowledge without claiming "
+                "documentary evidence or inventing citations."
+            )
         try:
             res = await llm_service.complete(
                 prompt,
-                system="You are a careful research assistant. Ground claims in provided evidence only.",
+                system=system,
                 max_tokens=1400,
                 timeout_override=min(45.0, timeout_s),
             )
@@ -214,7 +258,10 @@ async def run_research(
             for line in evidence_lines[:8]:
                 lines.append(f"- {line}\n")
         else:
-            lines.append("No grounded findings were available.")
+            lines.append(
+                "No relevant passages were found in your uploaded documents. "
+                "Configure an LLM key for a general-knowledge answer, or upload documents on this topic."
+            )
         lines.append("\n## Gaps / limitations")
         lines.extend([f"- {g}" for g in (gaps or ["No major gaps detected beyond source coverage."])])
         answer = "\n".join(lines)

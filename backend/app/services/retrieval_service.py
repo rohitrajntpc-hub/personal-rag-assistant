@@ -200,6 +200,115 @@ async def _keyword_search(
     return results
 
 
+_DOC_INTENT_RE = re.compile(
+    r"(?i)\b(?:my|this|these|the|your|uploaded|selected)\s+(?:uploaded\s+)?"
+    r"(?:docs?|documents?|files?|pdfs?|pdf|notes?|cover\s+letter|resume|report|pages?|material)\b"
+    r"|\baccording\s+to\b|\bbased\s+on\s+(?:my|the|these|your)\b"
+    r"|\bwhat\s+does\b.{0,60}\bsay\b|\bfrom\s+(?:my|the|this|these)\b"
+    r"|\b(?:cite|citation|sources?|page\s+\d+|summari[sz]e|summary\s+of|compare|extract|quote)\b"
+    r"|मेरे\s+दस्तावेज़|दस्तावेज़\s+में|pdf\s+से"
+    r"|\babout\s+(?:my|the|these|our)\s+(?:project|document|file|pdf|upload|notes?)\b"
+    r"|\bhow\s+(?:many|long|much|often)\s+(?:paid\s+)?(?:leave|days?|vacation|absence)\b"
+    r"|\bdeadline\s+(?:in|for|of)\b|\b(?:project|file|upload)\s+(?:deadline|details|content)\b"
+)
+_GENERAL_PHRASE_RE = re.compile(
+    r"(?i)^\s*(?:what\s+(?:is|are|was|were|does|do)|who\s+(?:is|was)|define|explain|"
+    r"how\s+(?:does|do|can|to)|tell\s+me\s+about|difference\s+between|"
+    r"write\s+(?:a|an|some)|code\s+for|translate|why\s+(?:is|does|do)|"
+    r"when\s+(?:did|was)|where\s+is|capital\s+of|history\s+of|who\s+invented)\b"
+)
+
+
+def has_document_intent(text: str) -> bool:
+    """True when the question explicitly refers to the user's documents/sources."""
+    return bool(_DOC_INTENT_RE.search(text or ""))
+
+
+def is_general_knowledge_query(text: str) -> bool:
+    """True for concept questions with no document-specific anchor (e.g. 'what is programming')."""
+    q = (text or "").strip()
+    if has_document_intent(q) or not _GENERAL_PHRASE_RE.match(q):
+        return False
+    # Proper nouns, numbers and dates usually identify facts in a specific document.
+    if re.search(r"(?<!^)\b[A-Z][a-z]{2,}\b", q) or re.search(r"\d", q):
+        return False
+    content_terms = [t for t in _query_terms(q) if len(t) > 3]
+    return len(content_terms) <= 1
+
+
+def _dedupe_chunks(candidates: list[RetrievedChunk], max_per_page: int = 2) -> list[RetrievedChunk]:
+    """Remove near-identical passages and avoid flooding citations from one page."""
+    out: list[RetrievedChunk] = []
+    seen_text: set[tuple[str, str]] = set()
+    page_counts: dict[tuple[str, int], int] = {}
+    for c in candidates:
+        key = (c.document_id, " ".join(c.text.lower().split())[:120])
+        if key in seen_text:
+            continue
+        page_key = (c.document_id, c.page_number)
+        if page_counts.get(page_key, 0) >= max_per_page:
+            continue
+        seen_text.add(key)
+        page_counts[page_key] = page_counts.get(page_key, 0) + 1
+        out.append(c)
+    return out
+
+
+def _lexical_coverage(text: str, terms: list[str]) -> float:
+    """What fraction of query terms appear in the given text (after alias expansion)."""
+    text_lower = text.lower()
+    hits = sum(any(alias in text_lower for alias in TERM_ALIASES.get(term, (term,))) for term in terms)
+    return hits / len(terms) if terms else 0.0
+
+
+def _vector_strength(vec: float) -> str:
+    """Category vector score for threshold lookups."""
+    if vec >= 0.80: return "very_high"
+    if vec >= 0.65: return "high"
+    if vec >= 0.50: return "medium"
+    return "low"
+
+
+def filter_relevant_chunks(
+    candidates: list[RetrievedChunk],
+    query: str,
+    *,
+    strict: bool = False,
+    min_lexical_hits: int = 1,
+) -> list[RetrievedChunk]:
+    """Drop irrelevant passages before they enter prompts or citation lists.
+
+    Uses absolute (not relative) lexical coverage and vector strength.
+    Thresholds are conservative: even one matching term or a modest vector
+    score can keep a passage, on the principle that when users upload files,
+    they want those files searched — not shut out by strict cut-offs.
+    """
+    deduped = _dedupe_chunks(candidates)
+    terms = _query_terms(query)
+    if not terms or not deduped:
+        return deduped
+    aliases = _query_aliases(terms)
+    kept: list[RetrievedChunk] = []
+    for c in deduped:
+        text_lower = c.text.lower()
+        coverage = _lexical_coverage(text_lower, terms)
+        vec = max(0.0, c.vector_score)
+        strength = _vector_strength(vec)
+        # Keep if: any term matches, OR vector is at least medium,
+        # OR coverage is non-trivial (>= one term via alias).  This prevents
+        # dropping every passage when a query has just 1–2 content words.
+        # Keep if at least one alias term appears in the passage text.
+        hits = sum(1 for alias in aliases if alias in text_lower)
+        relevant = (
+            coverage >= 0.15
+            or strength in ("medium", "high", "very_high")
+            or (coverage > 0.0 and hits >= 1)
+        )
+        if relevant:
+            kept.append(c)
+    return kept
+
+
 def rerank_candidates(candidates: list[RetrievedChunk], query: str) -> list[RetrievedChunk]:
     """Lightweight reranker combining retrieval score, lexical coverage, and exact phrase match."""
     terms = _query_terms(query)
@@ -225,7 +334,14 @@ async def search_chunks(
     collection_id: str | uuid.UUID | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    relevance_filter: bool | None = None,
 ) -> list[RetrievedChunk]:
+    """Hybrid search with relevance gating.
+
+    relevance_filter=None applies the balanced absolute-relevance gate;
+    True applies the stricter gate for open-ended general questions;
+    False only deduplicates (use when the user explicitly selected documents).
+    """
     top_k = top_k or settings.retrieval_top_k
     fetch_k = max(fetch_k or settings.retrieval_fetch_k, top_k)
 
@@ -305,4 +421,7 @@ async def search_chunks(
 
     ranked = sorted(merged.values(), key=lambda x: x.score, reverse=True)[: max(top_k * 2, top_k)]
     reranked = rerank_candidates(ranked, query)
-    return reranked[:top_k]
+    if relevance_filter is False:
+        return _dedupe_chunks(reranked)[:top_k]
+    gated = filter_relevant_chunks(reranked, query, strict=bool(relevance_filter))
+    return gated[:top_k]

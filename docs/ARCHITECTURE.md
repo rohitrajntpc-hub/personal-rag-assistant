@@ -301,7 +301,7 @@ sequenceDiagram
   S-->>U: SSE meta + citations + progress
   alt LLM ready and configured
     S->>L: stream_chat(messages, system, provider)
-    L->>L: Retry-After-aware capped backoff (<=10s) + cooldown
+    L->>L: Honor Retry-After up to 10 seconds and track model cooldown
     alt Provider fails before any tokens
       L->>L: try a configured backup model or provider
     end
@@ -317,7 +317,7 @@ sequenceDiagram
   S->>P: store verification and schedule derived memory updates when applicable
   S-->>U: SSE verification + done(message_id, model,<br/>used_fallback, fallback_reason, follow_ups)
   U->>U: render "Extractive fallback" badge<br/>(data-testid=fallback-badge) + reason banner
-  Note over U,P: used_fallback is per-response; after reload the badge<br/>is derived from persisted model == 'retrieval-only'
+  Note over U,P: After reload, model retrieval-only identifies the extractive fallback
 ```
 
 ## 5) Auth, token refresh & rate limiting
