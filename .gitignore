@@ -24,7 +24,6 @@ frontend/.vite/
 
 # IDE/OS
 .vscode/*
-!.vscode/tasks.json
 .idea/
 .DS_Store
 Thumbs.db
@@ -35,3 +34,27 @@ data/
 *.log
 playwright-report/
 test-results/
+
+# Local QA scripts and generated reports
+/.vscode/tasks.json
+/qa_load*.py
+/qa_*_log.txt
+/qa_*results.json
+/qa_load_reg2.json
+/_pw_fail*.txt
+/FINAL_VERIFICATION_REPORT.txt
+/TEST_REPORT.md
+/TEST_SUMMARY.md
+/backend/test_*.txt
+/backend/real_llm_qa_log.txt
+/backend/run_real_llm_qa.py
+/frontend/playwright_qa.txt
+/collect_tests.js
+/count_tests.js
+/final_report.js
+/find_python.js
+/list_migrations.js
+/run_pytest.bat
+/run_ruff.js
+/run_test.ps1
+/scripts/run_qa_server.py
