@@ -1,0 +1,431 @@
+{
+  "title": "Personal RAG Assistant — Retrieval & Answer Benchmark",
+  "description": "50 questions testing retrieval accuracy, answer relevance, and citation correctness against the user's uploaded knowledge base.",
+  "version": "1.0",
+  "questions": [
+    {
+      "id": 1,
+      "category": "factoid",
+      "question": "What is the company's policy on remote work?",
+      "expected_answer_type": "policy_statement",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 2,
+      "category": "factoid",
+      "question": "When was the company founded?",
+      "expected_answer_type": "date",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 3,
+      "category": "multi_step",
+      "question": "What are the main security features of the platform and how do they work together?",
+      "expected_answer_type": "summary",
+      "required_citations": true,
+      "difficulty": "hard"
+    },
+    {
+      "id": 4,
+      "category": "citation_verification",
+      "question": "Which document mentions the password change JWT invalidation behavior?",
+      "expected_answer_type": "citation",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 5,
+      "category": "empty_context",
+      "question": "What is the capital of France? (No relevant documents uploaded)",
+      "expected_answer_type": "not_available",
+      "required_citations": false,
+      "difficulty": "easy"
+    },
+    {
+      "id": 6,
+      "category": "summarization",
+      "question": "Summarize the key points about the knowledge graph functionality in no more than 3 sentences.",
+      "expected_answer_type": "summary",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 7,
+      "category": "personal_memory",
+      "question": "What did the user mention about their favorite project code name 'Falcon'?",
+      "expected_answer_type": "personal_fact",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 8,
+      "category": "concept_definition",
+      "question": "What is a knowledge graph and how does it differ from a traditional database?",
+      "expected_answer_type": "explanation",
+      "required_citations": false,
+      "difficulty": "medium"
+    },
+    {
+      "id": 9,
+      "category": "technical_detail",
+      "question": "How does the hybrid search mode combine keyword and vector similarity?",
+      "expected_answer_type": "technical_explanation",
+      "required_citations": true,
+      "difficulty": "hard"
+    },
+    {
+      "id": 10,
+      "category": "language_support",
+      "question": "How does the system handle Hindi language queries mixed with English?",
+      "expected_answer_type": "description",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 11,
+      "category": "factoid",
+      "question": "What is the company's stated policy on remote work?",
+      "expected_answer_type": "policy_statement",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 12,
+      "category": "factoid",
+      "question": "When was the company founded according to the documents?",
+      "expected_answer_type": "date",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 13,
+      "category": "factoid",
+      "question": "Who is the founder or CEO mentioned in the knowledge base?",
+      "expected_answer_type": "name",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 14,
+      "category": "factoid",
+      "question": "What is the maximum file size limit for document uploads?",
+      "expected_answer_type": "limit",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 15,
+      "category": "factoid",
+      "question": "What languages does the system support for user interface?",
+      "expected_answer_type": "languages",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 16,
+      "category": "multi_step",
+      "question": "If a user uploads a PDF and then asks about its content, what is the step-by-step process?",
+      "expected_answer_type": "process_description",
+      "required_citations": true,
+      "difficulty": "hard"
+    },
+    {
+      "id": 17,
+      "category": "multi_step",
+      "question": "How does the system handle a document rename operation and subsequent queries?",
+      "expected_answer_type": "process_description",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 18,
+      "category": "citation_verification",
+      "question": "Provide citations for the statement about refresh token family rotation.",
+      "expected_answer_type": "citation_list",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 19,
+      "category": "citation_verification",
+      "question": "Which specific document references the password_changed_at field?",
+      "expected_answer_type": "citation",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 20,
+      "category": "empty_context",
+      "question": "Ask a question about nonexistent topic when no documents are uploaded — what does the system respond?",
+      "expected_answer_type": "not_available",
+      "required_citations": false,
+      "difficulty": "easy"
+    },
+    {
+      "id": 21,
+      "category": "factoid",
+      "question": "What is the default session timeout for refresh tokens?",
+      "expected_answer_type": "number",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 22,
+      "category": "factoid",
+      "question": "What does the system display when no LLM API key is configured?",
+      "expected_answer_type": "instruction_message",
+      "required_citations": false,
+      "difficulty": "easy"
+    },
+    {
+      "id": 23,
+      "category": "technical_detail",
+      "question": "What vector store does the system use for semantic search?",
+      "expected_answer_type": "technology_name",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 24,
+      "category": "concept_definition",
+      "question": "Explain the difference between keyword search and hybrid search.",
+      "expected_answer_type": "comparison",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 25,
+      "category": "personal_memory",
+      "question": "What personal preferences has the user stored in their profile?",
+      "expected_answer_type": "list_of_preferences",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 26,
+      "category": "empty_context",
+      "question": "Ask a question about nonexistent topic when no documents are uploaded — what does the system respond?",
+      "expected_answer_type": "not_available",
+      "required_citations": false,
+      "difficulty": "easy"
+    },
+    {
+      "id": 27,
+      "category": "summarization",
+      "question": "Summarize the conversation about document uploads in 2 sentences.",
+      "expected_answer_type": "summary",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 28,
+      "category": "technical_detail",
+      "question": "How does the document chunking work with overlap?",
+      "expected_answer_type": "technical_explanation",
+      "required_citations": true,
+      "difficulty": "hard"
+    },
+    {
+      "id": 28,
+      "category": "language_support",
+      "question": "Can the system process Hindi (Devanagari) text content?",
+      "expected_answer_type": "yes_no_with_details",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 29,
+      "category": "factoid",
+      "question": "What is the default embedding provider configuration?",
+      "expected_answer_type": "configuration",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 30,
+      "category": "citation_verification",
+      "question": "Cite the document that describes the graph entity merge behavior.",
+      "expected_answer_type": "citation",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 31,
+      "category": "multi_step",
+      "question": "Walk through the complete flow from document upload to asking a question about its content.",
+      "expected_answer_type": "workflow_description",
+      "required_citations": true,
+      "difficulty": "hard"
+    },
+    {
+      "id": 32,
+      "category": "empty_context",
+      "question": "If no documents are uploaded and no knowledge graph exists, what does the system return for any query?",
+      "expected_answer_type": "empty_response",
+      "required_citations": false,
+      "difficulty": "easy"
+    },
+    {
+      "id": 33,
+      "category": "factoid",
+      "question": "What is the maximum character length for a memory content entry?",
+      "expected_answer_type": "limit",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 34,
+      "category": "technical_detail",
+      "question": "How does the system normalize entity names in the knowledge graph?",
+      "expected_answer_type": "canonicalization_description",
+      "required_citations": true,
+      "difficulty": "hard"
+    },
+    {
+      "id": 35,
+      "category": "concept_definition",
+      "question": "What is the purpose of the confidence score on graph edges?",
+      "expected_answer_type": "explanation",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 36,
+      "category": "personal_memory",
+      "question": "How does the system ensure memory uniqueness (no duplicates)?",
+      "expected_answer_type": "uniqueness_description",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 37,
+      "category": "multi_step",
+      "question": "What happens when a password change invalidates old access tokens?",
+      "expected_answer_type": "workflow_description",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 38,
+      "category": "citation_verification",
+      "question": "Cite sources for the statement about SSE conversation persistence.",
+      "expected_answer_type": "citation_list",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 38,
+      "category": "empty_context",
+      "question": "Test that the system doesn't crash or hallucinate when faced with empty context.",
+      "expected_answer_type": "graceful_handling",
+      "required_citations": false,
+      "difficulty": "easy"
+    },
+    {
+      "id": 39,
+      "category": "factoid",
+      "question": "What is the default access token expiry time in minutes?",
+      "expected_answer_type": "number",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 40,
+      "category": "technical_detail",
+      "question": "How does the system handle document deletion and reflect it in searches?",
+      "expected_answer_type": "soft_delete_handling",
+      "required_citations": true,
+      "difficulty": "hard"
+    },
+    {
+      "id": 40,
+      "category": "concept_definition",
+      "question": "Define RAG (Retrieval-Augmented Generation) in the context of this assistant.",
+      "expected_answer_type": "definition",
+      "required_citations": false,
+      "difficulty": "easy"
+    },
+    {
+      "id": 41,
+      "category": "personal_memory",
+      "question": "What is the process for creating a new memory entry via chat?",
+      "expected_answer_type": "workflow_description",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 42,
+      "category": "multi_step",
+      "question": "Describe the complete lifecycle of a refresh token from creation to revocation.",
+      "expected_answer_type": "workflow_description",
+      "required_citations": true,
+      "difficulty": "hard"
+    },
+    {
+      "id": 43,
+      "category": "citation_verification",
+      "question": "Provide citations showing how the system handles quoted text from documents.",
+      "expected_answer_type": "citation_list",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 44,
+      "category": "empty_context",
+      "question": "Verify the system's response when retrieved results are empty for a specific query.",
+      "expected_answer_type": "empty_results_handling",
+      "required_citations": false,
+      "difficulty": "easy"
+    },
+    {
+      "id": 45,
+      "category": "factoid",
+      "question": "What is the company's policy on document deletion and recovery?",
+      "expected_answer_type": "policy_statement",
+      "required_citations": true,
+      "difficulty": "easy"
+    },
+    {
+      "id": 46,
+      "category": "technical_detail",
+      "question": "How does the system rank search results — what factors influence ranking?",
+      "expected_answer_type": "ranking_factors",
+      "required_citations": true,
+      "difficulty": "hard"
+    },
+    {
+      "id": 47,
+      "category": "concept_definition",
+      "question": "What are the limitations of the current RAG implementation?",
+      "expected_answer_type": "limitations",
+      "required_citations": false,
+      "difficulty": "medium"
+    },
+    {
+      "id": 48,
+      "category": "personal_memory",
+      "question": "What is the process for creating a new memory entry via chat?",
+      "expected_answer_type": "workflow_description",
+      "required_citations": true,
+      "difficulty": "medium"
+    },
+    {
+      "id": 49,
+      "category": "multi_step",
+      "question": "Describe the complete lifecycle of a refresh token from creation to revocation.",
+      "expected_answer_type": "workflow_description",
+      "required_citations": true,
+      "difficulty": "hard"
+    },
+    {
+      "id": 50,
+      "category": "citation_verification",
+      "question": "Provide citations showing how the system handles quoted text from documents.",
+      "expected_answer_type": "citation_list",
+      "required_citations": true,
+      "difficulty": "medium"
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "documents": {
+    "operations.pdf": [
+      "Local deployment. PostgreSQL 16 with pgvector listens on host port 5433. The existing Windows PostgreSQL server occupies port 5432. Redis listens on host port 6379 and coordinates distributed ingestion locks and rate limits.",
+      "Database recovery. Back up PostgreSQL with pg_dump and keep the original UPLOAD_DIR files synchronized with the same database snapshot. Chunks and embeddings can be rebuilt from the original uploads.",
+      "Service launch. Uvicorn serves the backend API on port 8000. Vite serves the local frontend on port 5173. Alembic applies schema migrations before the service starts. Redis outages can use PostgreSQL advisory locks or in-process coordination as appropriate."
+    ],
+    "accounts.pdf": [
+      "Authentication. Passwords are hashed using Argon2. The normal access token lifetime is 30 minutes; refresh tokens expire after 14 days. Refresh tokens are stored as hashes and rotated when used.",
+      "Password recovery. Production password-reset email requires SMTP_HOST and SMTP_FROM. If SMTP is unavailable, the forgot-password API returns HTTP 503. APP_BASE_URL builds the frontend address in the reset link. Reset tokens are single-use and expire.",
+      "Access control. All private knowledge operations filter by authenticated user. Account, document and conversation deletes are soft deletes. Frontend CORS configuration allows exact trusted origins without a trailing slash."
+    ],
+    "documents.pdf": [
+      "Upload processing. The default upload limit is 25 MB. Files may be PDF, DOCX, TXT, MD, CSV or XLSX. Original files are stored under randomized safe names inside UPLOAD_DIR, outside the frontend static directory.",
+      "Text splitting. By default chunks are 1000 characters with 150 characters of overlap. PDF extraction preserves physical page numbers. Page numbers for formats without fixed pages are estimated where applicable.",
+      "Re-indexing. If the embedding model changes, use Settings and Re-embed my documents. The server rebuilds derived chunks and vectors without changing the original uploaded files. Derived-data purge keeps originals so they can be reprocessed."
+    ],
+    "chat-and-retrieval.txt": [
+      "Hybrid search combines pgvector cosine similarity and PostgreSQL keyword retrieval. The default local embedding model, paraphrase-multilingual-MiniLM-L12-v2, produces 384 dimensions and can retrieve across English and Hindi. Source citations point to numbered document passages and expose a filename and page number. The app streams chat answers through Server-Sent Events (SSE). Groq is the local primary model for generated answers. Without working LLM generation the app can return labelled extractive passages."
+    ],
+    "privacy-and-voice.txt": [
+      "Speech recognition and speech synthesis run in the browser. Audio recordings are never uploaded or stored by the app. The text transcript is sent to the API for answers. Private account data can be exported from Settings. Internet research is off by default and requires explicit human approval when enabled."
+    ],
+    "hindi-project-notes.txt": [
+      "प्रोजेक्ट नोट्स। पूर्वावलोकन में पीडीएफ पृष्ठ संख्या दिखाई जाती है। सीमित नेटवर्क में स्थानीय एम्बेडिंग मॉडल मौजूदा कैश से लोड होता है। खाता बदलने पर पिछले खाते का फ्रंटएंड क्वेरी कैश साफ होता है। संलग्न निजी दस्तावेज़ की सामग्री सिर्फ़ उसके मालिक को दिखाई जाती है।"
+    ]
+  },
+  "cases": [
+    ["en", "Is the application database running on the same port as the existing Windows Postgres?", "operations.pdf", 1, "host port 5433"],
+    ["hi", "रेडिस किस पोर्ट पर उपलब्ध है और अपलोड के लिए उसका क्या काम है?", "operations.pdf", 1, "distributed ingestion locks"],
+    ["hinglish", "Database backup lete waqt kaunsa folder same snapshot ke saath preserve karna hai?", "operations.pdf", 2, "original UPLOAD_DIR files"],
+    ["en", "What utility should I use to make a PostgreSQL backup?", "operations.pdf", 2, "pg_dump"],
+    ["hi", "स्थानीय ब्राउज़र वाला फ्रंटएंड किस पोर्ट पर चलता है?", "operations.pdf", 3, "frontend on port 5173"],
+    ["hinglish", "API service ka port batao, UI wala port nahi.", "operations.pdf", 3, "backend API on port 8000"],
+    ["en", "Which component applies schema changes before the service starts?", "operations.pdf", 3, "Alembic applies schema migrations"],
+    ["hi", "यदि रेडिस बंद हो जाए, तो साझा लॉक के लिए डेटाबेस का कौन-सा विकल्प है?", "operations.pdf", 3, "PostgreSQL advisory locks"],
+    ["hinglish", "Password database mein plain save hota hai ya kaunsa hashing algorithm hai?", "accounts.pdf", 1, "Argon2"],
+    ["en", "How long does an ordinary access token last?", "accounts.pdf", 1, "30 minutes"],
+    ["hi", "रिफ्रेश टोकन कितने दिनों तक चलता है?", "accounts.pdf", 1, "14 days"],
+    ["hinglish", "Refresh token store hone ke baad use karne par rotate hota hai kya?", "accounts.pdf", 1, "rotated when used"],
+    ["en", "Which settings are required to send a production password reset email?", "accounts.pdf", 2, "SMTP_HOST and SMTP_FROM"],
+    ["hi", "ईमेल सर्वर उपलब्ध न हो तो पासवर्ड भूलने वाला एपीआई कौन-सा स्टेटस लौटाता है?", "accounts.pdf", 2, "HTTP 503"],
+    ["hinglish", "Password reset link ka frontend address kis variable se aata hai?", "accounts.pdf", 2, "APP_BASE_URL"],
+    ["en", "Can a password reset token be used more than once?", "accounts.pdf", 2, "single-use"],
+    ["hi", "चैट हटाने पर रिकॉर्ड सॉफ्ट डिलीट होता है या हमेशा के लिए मिटता है?", "accounts.pdf", 3, "soft deletes"],
+    ["hinglish", "CORS origins ke URL me trailing slash allowed hai?", "accounts.pdf", 3, "without a trailing slash"],
+    ["en", "Is the default file upload cap 25 MB or something else?", "documents.pdf", 1, "25 MB"],
+    ["hi", "क्या एक्सेल की XLSX फ़ाइल और CSV दस्तावेज़ अपलोड कर सकते हैं?", "documents.pdf", 1, "CSV or XLSX"],
+    ["hinglish", "Original uploaded documents ka storage frontend static folder ke andar hai?", "documents.pdf", 1, "outside the frontend static directory"],
+    ["en", "What is the default chunk length in characters?", "documents.pdf", 2, "1000 characters"],
+    ["hi", "दो दस्तावेज़ खंडों के बीच डिफ़ॉल्ट रूप से कितने अक्षर दोहराए जाते हैं?", "documents.pdf", 2, "150 characters of overlap"],
+    ["hinglish", "PDF ki physical page numbering extraction me preserve hoti hai?", "documents.pdf", 2, "preserves physical page numbers"],
+    ["en", "How should I rebuild vector data after switching to a different embedding model?", "documents.pdf", 3, "Re-embed my documents"],
+    ["hi", "अगर व्युत्पन्न डेटा मिटाएँ तो मूल अपलोड का क्या होता है?", "documents.pdf", 3, "Derived-data purge keeps originals"],
+    ["hinglish", "Re-index karne ke time original file overwrite hoti hai?", "documents.pdf", 3, "without changing the original uploaded files"],
+    ["en", "Which two retrieval methods are combined in hybrid mode?", "chat-and-retrieval.txt", 1, "pgvector cosine similarity and PostgreSQL keyword retrieval"],
+    ["hi", "स्थानीय एम्बेडिंग मॉडल कितने आयामों के वेक्टर बनाता है?", "chat-and-retrieval.txt", 1, "384 dimensions"],
+    ["hinglish", "English docs se Hindi query match karne ke liye local multilingual model ka naam kya hai?", "chat-and-retrieval.txt", 1, "paraphrase-multilingual-MiniLM-L12-v2"],
+    ["en", "What identifying information does a source citation expose?", "chat-and-retrieval.txt", 1, "filename and page number"],
+    ["hi", "चैट के जवाब एक साथ आते हैं या सर्वर स्ट्रीम करता है? कौन-सा प्रोटोकॉल है?", "chat-and-retrieval.txt", 1, "Server-Sent Events (SSE)"],
+    ["hinglish", "LLM answer generate na kar paye toh app source text dikha sakta hai?", "chat-and-retrieval.txt", 1, "labelled extractive passages"],
+    ["en", "Does voice transcription upload recordings to the server?", "privacy-and-voice.txt", 1, "Audio recordings are never uploaded"],
+    ["hi", "पढ़कर सुनाने वाली आवाज़ तैयार करने का काम ब्राउज़र करता है या सर्वर?", "privacy-and-voice.txt", 1, "speech synthesis run in the browser"],
+    ["hinglish", "External internet research by default chalu hai aur user approval lagti hai?", "privacy-and-voice.txt", 1, "explicit human approval"],
+    ["en", "Where in the app can I download my private account data?", "privacy-and-voice.txt", 1, "exported from Settings"],
+    ["hi", "खाता बदलने पर पिछले खाते के फ्रंटएंड क्वेरी कैश का क्या होता है?", "hindi-project-notes.txt", 1, "कैश साफ होता है"],
+    ["hinglish", "Network limited ho toh local embedding model kahan se load hota hai?", "hindi-project-notes.txt", 1, "कैश से लोड होता है"],
+    ["en", "Who is allowed to see the contents of an attached private document?", "hindi-project-notes.txt", 1, "सिर्फ़ उसके मालिक"],
+    ["hi", "पूर्वावलोकन में पीडीएफ की कौन-सी जानकारी दिखाई जाती है?", "hindi-project-notes.txt", 1, "पीडीएफ पृष्ठ संख्या"],
+    ["hinglish", "Voice assistant answer ke liye backend ko kya bhejta hai, transcript ya recording?", "privacy-and-voice.txt", 1, "text transcript is sent"],
+    ["en", "According to the operations notes, who is the overnight database administrator?", "operations.pdf", null, "overnight database administrator"],
+    ["hi", "ऑपरेशंस नोट्स के अनुसार सोमवार को डेटाबेस का निर्धारित डाउनटाइम कितने घंटे का है?", "operations.pdf", null, "scheduled downtime"],
+    ["hinglish", "Accounts policy me premium renewal fee kitne rupees likhi hai?", "accounts.pdf", null, "renewal fee"],
+    ["en", "According to the account notes, what is the company's payroll processing date?", "accounts.pdf", null, "payroll"],
+    ["hi", "अपलोड दस्तावेज़ के अनुसार स्कैनर का कौन-सा ब्रांड खरीदा गया था?", "documents.pdf", null, "scanner"],
+    ["hinglish", "Chat notes me Groq ke saath monthly enterprise contract price kya hai?", "chat-and-retrieval.txt", null, "enterprise contract"],
+    ["en", "Which vendor's privacy audit certificate number appears in the voice notes?", "privacy-and-voice.txt", null, "certificate number"],
+    ["hi", "हिन्दी प्रोजेक्ट नोट्स के अनुसार विकास टीम के कार्यालय का पता क्या है?", "hindi-project-notes.txt", null, "कार्यालय का पता"]
+  ]
+}

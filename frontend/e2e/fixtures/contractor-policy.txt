@@ -1,0 +1,3 @@
+Network Access Policy: Contractors may access internal systems using a scoped VPN account valid for 30 days. Contractor VPN access is reviewed weekly by the security team.
+
+Hardware Policy: Laptops are replaced every 3 years. Security incidents must be reported within one hour of discovery.
