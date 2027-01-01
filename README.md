@@ -97,7 +97,7 @@ npm run test:e2e
 
 Pytest applies Alembic migrations to `rag_assistant_test` and uses deterministic embeddings. Set `RAG_TEST_DATABASE_URL` to a dedicated `rag_assistant_test_*` database to run against an isolated copy.
 
-Playwright starts its own isolated uvicorn and Vite servers (never reuses `8000`/`5173`) on `E2E_API_PORT=8101` and `E2E_WEB_PORT=5176` by default, against `rag_assistant_test_e2e`, Redis DB `15`, `uploads/qa_e2e`, and empty LLM keys. It refuses any `E2E_DATABASE_URL` that is not `rag_assistant_test*`. Set `E2E_*` env vars to target another isolated test DB. For password-reset coverage, the test backend runs with `ENVIRONMENT=test` and `ALLOW_DEBUG_RESET_TOKEN=true`. The suite covers auth, isolation, document upload and search, cited chat, fallback signals, agents, resume export, and voice interactions using a mocked Web Speech API.
+Playwright starts its own isolated uvicorn and Vite servers (never reuses `8000`/`5173`) on `E2E_API_PORT=8101` and `E2E_WEB_PORT=5176` by default, against `rag_assistant_test_e2e`, Redis DB `15`, `uploads/qa_e2e`, and empty LLM keys. It requires test database names for both the async and synchronous connections. Its own Vite cache lets the local dev server stay running. Set `E2E_*` env vars to target another isolated test DB. For password-reset coverage, the test backend runs with `ENVIRONMENT=test` and `ALLOW_DEBUG_RESET_TOKEN=true`. The suite covers auth, isolation, document upload and search, cited chat, fallback signals, agents, resume export, and voice interactions using a mocked Web Speech API.
 
 ## RAG quality benchmark
 
@@ -106,7 +106,7 @@ The benchmark runs 42 answerable and eight missing-information cases in English,
 Set DATABASE_URL and DATABASE_URL_SYNC to an isolated database named rag_assistant_quality_* and apply the migrations before running. Set UPLOAD_DIR to a separate test folder.
 
 ~~~powershell
-.\.venv\Scripts\python.exe scriptsag_quality.py --output quality-results.json
+.\.venv\Scripts\python.exe scripts\rag_quality.py --output quality-results.json
 ~~~
 
 Add --live to send the benchmark notes to the configured LLM for citation and missing-information checks. The runner paces live calls and uses its own test account.
@@ -130,9 +130,12 @@ All content is user-scoped, soft-deleted where user-facing, and works with deter
 
 ## Documentation
 
-- [Architecture & implementation plan](docs/ARCHITECTURE_PLAN.md)
+- [Architecture: complete file tree + Mermaid diagrams + module map](docs/ARCHITECTURE.md)
+- [Workflows: dev, test, migration, release, rollback, live smoke](docs/WORKFLOWS.md)
+- [Architecture & implementation plan (historical)](docs/ARCHITECTURE_PLAN.md)
 - [Deployment (Render + Vercel / Docker)](docs/DEPLOYMENT.md)
 - [Security model](docs/SECURITY.md)
+- CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (tests only; optional deployment is configured in the hosting dashboard)
 
 ## Security notes
 

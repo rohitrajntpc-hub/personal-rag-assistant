@@ -1,5 +1,7 @@
 ﻿# Personal AI RAG Assistant - Architecture & Development Plan
 
+> **Historical build plan.** For the current authoritative file/folder tree, Mermaid diagrams, module map and workflows, see [ARCHITECTURE.md](ARCHITECTURE.md) and [WORKFLOWS.md](WORKFLOWS.md).
+
 ## Environment inspection (2026-12-29)
 
 - OS: Windows (PowerShell)
