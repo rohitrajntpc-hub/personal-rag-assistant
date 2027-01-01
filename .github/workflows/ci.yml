@@ -1,0 +1,120 @@
+name: CI
+
+# Tests only. Hosting providers manage deployment separately.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: rag
+          POSTGRES_PASSWORD: rag
+          POSTGRES_DB: rag_assistant_test_qa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rag -d rag_assistant_test_qa"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      PYTHONIOENCODING: utf-8
+      RAG_TEST_DATABASE_URL: postgresql+asyncpg://rag:rag@127.0.0.1:5432/rag_assistant_test_qa
+      REDIS_URL: redis://127.0.0.1:6379/15
+      GEMINI_CHAT_ENABLED: "false"
+      GEMINI_API_KEY: ""
+      GROQ_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt pip-audit
+      - name: Lint
+        run: python -m ruff check app alembic
+        working-directory: backend
+      - name: Full pytest (isolated test DB + Redis 15)
+        run: python -m pytest app/tests -q --tb=short
+        working-directory: backend
+      - name: Dependency audit (advisory; fails are reported, not hidden)
+        run: python -m pip_audit --requirement requirements.txt --progress-spinner off
+        working-directory: backend
+        continue-on-error: true
+
+  frontend:
+    runs-on: ubuntu-latest
+    env:
+      E2E_DATABASE_URL: postgresql+asyncpg://rag:rag@127.0.0.1:5432/rag_assistant_test_e2e
+      E2E_DATABASE_URL_SYNC: postgresql+psycopg://rag:rag@127.0.0.1:5432/rag_assistant_test_e2e
+      E2E_REDIS_URL: redis://127.0.0.1:6379/15
+      E2E_UPLOAD_DIR: ${{ runner.temp }}/rag-e2e-uploads
+      E2E_PYTHON: python
+      GEMINI_CHAT_ENABLED: "false"
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: rag
+          POSTGRES_PASSWORD: rag
+          POSTGRES_DB: rag_assistant_test_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rag -d rag_assistant_test_e2e"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install API dependencies for Playwright
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install -r backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+        working-directory: frontend
+      - name: Typecheck
+        run: npm run -s typecheck
+        working-directory: frontend
+      - name: Production build
+        run: npm run -s build
+        working-directory: frontend
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Full Playwright (isolated DB + Redis 15)
+        run: npx playwright test --reporter=line
+        working-directory: frontend
+      - name: Frontend dependency audit
+        run: npm audit --omit=dev
+        working-directory: frontend
