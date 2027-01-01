@@ -103,16 +103,19 @@ def route_after_guard(state: AgentState) -> str:
 
 
 async def node_web_search(state: AgentState) -> dict:
-    """Approval-gated external lookup using Wikipedia's free public API (no API key)."""
+    """Approval-gated external lookup using Wikipedia, Tavily, and arXiv."""
     started = time.perf_counter()
     logs = list(state.get("tool_logs", []))
     findings = list(state.get("findings", []))
     task = state.get("task", "").strip()[:200]
+    approved = state.get("approved", False)
+
+    # Wikipedia (always available, no API key needed)
     params = {
         "action": "query",
         "generator": "search",
         "gsrsearch": task,
-        "gsrlimit": 5,
+        "gsrlimit": 3,
         "prop": "extracts",
         "exintro": 1,
         "explaintext": 1,
@@ -147,17 +150,90 @@ async def node_web_search(state: AgentState) -> dict:
         logs.append(
             await _log_tool(
                 state, "web_search", {"source": "wikipedia", "query": task}, "ok",
-                f"Fetched {len(findings)} external passage(s)", started,
+                f"Fetched {len(findings)} Wikipedia passage(s)", started,
             )
         )
     except Exception as exc:  # noqa: BLE001
         logs.append(
             await _log_tool(
                 state, "web_search", {"source": "wikipedia", "query": task}, "error",
-                f"External lookup failed: {type(exc).__name__}", started,
+                f"Wikipedia lookup failed: {type(exc).__name__}", started,
             )
         )
-        return {"tool_logs": logs, "findings": findings, "error": "External web lookup is temporarily unavailable."}
+
+    # Tavily web search (requires API key, approval-gated)
+    if approved and settings.tavily_api_key and settings.tavily_api_key.strip():
+        try:
+            from tavily import TavilyClient
+            tavily = TavilyClient(api_key=settings.tavily_api_key.strip())
+            tv_results = tavily.search(query=task, max_results=3)
+            for item in tv_results.get("results", []):
+                gathered_text = item.get("content", "")[:1200]
+                findings.append({
+                    "chunk_id": f"web:{item.get('url', 'unknown')}",
+                    "document_id": "web",
+                    "filename": item.get("title", "Web Search"),
+                    "page_number": 0,
+                    "text": gathered_text,
+                    "score": 0.6,
+                    "tool": "tavily_search",
+                })
+            logs.append(
+                await _log_tool(
+                    state, "web_search", {"source": "tavily", "query": task}, "ok",
+                    f"Fetched {len(tv_results.get('results', []))} Tavily passage(s)", started,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            logs.append(
+                await _log_tool(
+                    state, "web_search", {"source": "tavily", "query": task}, "error",
+                    f"Tavily lookup failed: {type(exc).__name__}", started,
+                )
+            )
+
+    # arXiv paper search
+    import httpx
+    try:
+        base_url = "http://export.arxiv.org/api/query"
+        query = f"all:{task}"
+        params = {
+            "search_query": query,
+            "start": 0,
+            "max_results": 3,
+        }
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
+            resp = await client.get(base_url, params=params, timeout=15.0)
+            resp.raise_for_status()
+            from xml.etree import ElementTree
+            root = ElementTree.fromstring(resp.text)
+            ns = {"atom": "http://www.w3.org/2005/Atom"}
+            entries = root.findall(".//atom:entry", ns) or root.findall(".//entry")
+            for entry in entries:
+                title_elem = entry.find("atom:title", ns)
+                title = (title_elem.text or "").strip() if title_elem is not None else ""
+                id_elem = entry.find("atom:id", ns)
+                paper_id = (id_elem.text or "").strip() if id_elem is not None else ""
+                summary_elem = entry.find("atom:summary", ns)
+                summary = (summary_elem.text or "").strip() if summary_elem is not None else ""
+                findings.append({
+                    "chunk_id": f"arxiv:{paper_id}",
+                    "document_id": "arxiv",
+                    "filename": f"arXiv: {title}",
+                    "page_number": 0,
+                    "text": summary[:1200],
+                    "score": 0.6,
+                    "tool": "arxiv_search",
+                })
+            logs.append(
+                await _log_tool(
+                    state, "web_search", {"source": "arxiv", "query": task}, "ok",
+                    f"Fetched {len(entries)} arXiv passage(s)", started,
+                )
+            )
+    except Exception:  # pragma: no cover
+        pass
+
     return {"tool_logs": logs, "findings": findings}
 
 
@@ -371,13 +447,18 @@ async def node_synthesize(state: AgentState) -> dict:
     if agent == "task_planning":
         instruction = (
             "Create a practical, step-by-step task plan for the user's goal. Use the user's memories and document context "
-            "if relevant. Return clean Markdown with numbered steps, estimated effort, and dependencies."
+            "if relevant. If no memories or documents are available, generate a general-step plan based on "
+            "common best practices. Return clean Markdown with numbered steps, estimated effort, and dependencies. "
+            "State if the plan is based on general knowledge rather than user-specific context."
         )
     elif agent == "conversation_summary":
         instruction = "Summarize this conversation clearly: key topics discussed, decisions made, and open questions."
     elif agent == "personal_productivity":
         instruction = (
-            "Help the user with a productivity task using their knowledge base and memory context. Be concrete and cite sources."
+            "Help the user with a productivity task using their knowledge base and memory context. If no "
+            "memories or documents are available, provide general productivity guidance (prioritization, "
+            "time-blocking, next-action identification). Return clean Markdown. State if based on general "
+            "knowledge rather than user-specific context."
         )
     elif findings:
         instruction = (

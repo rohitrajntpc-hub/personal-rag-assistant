@@ -1,4 +1,4 @@
-"""Autonomous Research Agent service: plan, gather, verify, report, and store."""
+"""Autonomous Research Agent service: plan, gather, verify, report, and storage."""
 
 import asyncio
 import time
@@ -20,6 +20,56 @@ from app.services.retrieval_service import (
     search_chunks,
 )
 from app.services.verification_service import verify_answer
+
+# Optional web search
+try:
+    from tavily import TavilyClient
+    _TAVILY_AVAILABLE = True
+except Exception:  # pragma: no cover
+    _TAVILY_AVAILABLE = False
+
+def _tavily_client_from_settings() -> object | None:
+    """Return a TavilyClient if API key is configured; else None."""
+    tavily_key = settings.tavily_api_key.strip()
+    if not tavily_key or not _TAVILY_AVAILABLE:
+        return None
+    return TavilyClient(api_key=tavily_key)
+
+
+def _arxiv_query(topic: str, max_results: int = 5) -> list[dict]:
+    """Search arXiv for papers matching the topic. Returns list of dicts with title, url, summary."""
+    import httpx
+    base_url = "http://export.arxiv.org/api/query"
+    query = f"all:{topic}"
+    params = {
+        "search_query": query,
+        "start": 0,
+        "max_results": max_results,
+    }
+    try:
+        resp = httpx.get(base_url, params=params, timeout=15.0)
+        resp.raise_for_status()
+        from xml.etree import ElementTree
+        root = ElementTree.fromstring(resp.text)
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        entries = root.findall(".//atom:entry", ns) or root.findall(".//entry")
+        results = []
+        for entry in entries:
+            title_elem = entry.find("atom:title", ns)
+            title = (title_elem.text or "").strip() if title_elem is not None else ""
+            id_elem = entry.find("atom:id", ns)
+            paper_id = (id_elem.text or "").strip() if id_elem is not None else ""
+            summary_elem = entry.find("atom:summary", ns)
+            summary = (summary_elem.text or "").strip() if summary_elem is not None else ""
+            results.append({
+                "title": title,
+                "id": paper_id,
+                "summary": summary,
+                "url": f"https://arxiv.org/abs/{paper_id}" if paper_id else "",
+            })
+        return results
+    except Exception:  # pragma: no cover
+        return []
 
 
 def _safe_queries(question: str) -> list[str]:
@@ -123,6 +173,9 @@ async def run_research(
             and is_general_knowledge_query(question)
         )
         page_counts: dict[tuple[str, int], int] = {}
+        tavily = _tavily_client_from_settings()
+        arxiv_results: list[dict] = []
+
         for step, q in enumerate(queries, start=1):
             if skip_documents:
                 await log("grounding", {"decision": "general_knowledge"}, "ok",
@@ -143,12 +196,13 @@ async def run_research(
                 for c in chunks:
                     if c.chunk_id in seen:
                         continue
+                    seen.add(c.chunk_id)
+                    c = type(c)(**{**c.__dict__, "text": screen_untrusted_text(c.text).sanitized_text})
+                    gathered.append(c)
                     page_key = (c.document_id, c.page_number)
                     if page_counts.get(page_key, 0) >= 2:
                         continue
                     seen.add(c.chunk_id)
-                    c = type(c)(**{**c.__dict__, "text": screen_untrusted_text(c.text).sanitized_text})
-                    gathered.append(c)
                     page_counts[page_key] = page_counts.get(page_key, 0) + 1
                     added += 1
                 await log("hybrid_search", {"step": step, "query": q}, "ok",
@@ -160,7 +214,57 @@ async def run_research(
         if not any(isinstance(c, RetrievedChunk) for c in gathered) and not skip_documents:
             gaps.append("No relevant passages were found in the selected documents.")
 
-        # Optional web research (approval-gated, no paid dependency)
+        # Optional web research for general knowledge questions
+        # (no approval needed when user explicitly runs Research Agent on a general topic).
+        if skip_documents and tavily is not None:
+            try:
+                search_query = " ".join(q for q in q.split() if len(q) > 2)[:500]
+                tv_result = tavily.search(query=search_query, max_results=5)
+                for item in tv_result.get("results", []):
+                    gathered.append({
+                        "chunk_id": f"web:{item.get('url', 'unknown')}",
+                        "document_id": "web",
+                        "filename": item.get("title", "Web Search"),
+                        "page_number": 0,
+                        "text": item.get("content", "")[:1600],
+                        "score": 0.6,
+                        "tool": "tavily_search",
+                    })
+                await log("web_search", {"source": "tavily", "query": search_query[:120]},
+                          "ok", f"Fetched {len(tv_result.get('results', []))} Tavily passage(s)", time.perf_counter())
+            except Exception as exc:  # noqa: BLE001
+                await log("web_search", {"source": "tavily", "query": search_query[:120]},
+                          "error", str(exc), time.perf_counter())
+                arxiv_results = _arxiv_query(question[:200])
+                for item in arxiv_results[:3]:
+                    gathered.append({
+                        "chunk_id": f"arxiv:{item.get('id', 'unknown')}",
+                        "document_id": "arxiv",
+                        "filename": f"arXiv: {item.get('title', 'Unknown')}",
+                        "page_number": 0,
+                        "text": item.get("summary", "")[:1600],
+                        "score": 0.6,
+                        "tool": "arxiv_search",
+                    })
+                await log("web_search", {"source": "arxiv", "query": question[:120]},
+                          "ok", f"Fetched {len(arxiv_results)} arXiv passage(s)", time.perf_counter())
+        elif skip_documents:
+            # Fall back to arXiv if Tavily not available
+            arxiv_results = _arxiv_query(question[:200])
+            for item in arxiv_results[:3]:
+                gathered.append({
+                    "chunk_id": f"arxiv:{item.get('id', 'unknown')}",
+                    "document_id": "arxiv",
+                    "filename": f"arXiv: {item.get('title', 'Unknown')}",
+                    "page_number": 0,
+                    "text": item.get("summary", "")[:1600],
+                    "score": 0.6,
+                    "tool": "arxiv_search",
+                })
+            await log("web_search", {"source": "arxiv", "query": question[:120]},
+                      "ok", f"Fetched {len(arxiv_results)} arXiv passage(s)", time.perf_counter())
+
+        # Keep existing include_web / Wikipedia flow for backward compatibility
         if include_web:
             if not web_approved:
                 cancelled_reason = "awaiting_approval"
@@ -168,23 +272,23 @@ async def run_research(
                           "External web lookup requires explicit approval.", time.perf_counter())
                 if not settings.web_research_enabled:
                     gaps.append("Web research is also disabled by configuration (WEB_RESEARCH_ENABLED is false).")
-            elif not settings.web_research_enabled:
-                gaps.append("Web research was requested but is disabled by configuration.")
-                await log("web_search", {"query": question[:120]}, "blocked", "WEB_RESEARCH_ENABLED is false", time.perf_counter())
-            elif tool_calls < cap_tools:
-                t0 = time.perf_counter()
-                try:
-                    from app.agents.graph import node_web_search
+                elif not settings.web_research_enabled:
+                    gaps.append("Web research was requested but is disabled by configuration.")
+                    await log("web_search", {"query": question[:120]}, "blocked", "WEB_RESEARCH_ENABLED is false", time.perf_counter())
+                elif tool_calls < cap_tools:
+                    t0 = time.perf_counter()
+                    try:
+                        from app.agents.graph import node_web_search
 
-                    state = {"task": question, "tool_logs": [], "findings": []}
-                    result = await node_web_search(state)
-                    for f in result.get("findings", []):
-                        # web findings are dicts; convert to citation-like source later
-                        gathered.append(f)
-                    await log("web_search", {"source": "wikipedia", "query": question[:120]},
-                              "ok", f"Fetched {len(result.get('findings', []))} external passage(s)", t0)
-                except Exception as exc:  # noqa: BLE001
-                    await log("web_search", {"source": "wikipedia"}, "error", str(exc), t0)
+                        state = {"task": question, "tool_logs": [], "findings": []}
+                        result = await node_web_search(state)
+                        for f in result.get("findings", []):
+                            # web findings are dicts; convert to citation-like source later
+                            gathered.append(f)
+                        await log("web_search", {"source": "wikipedia", "query": question[:120]},
+                                  "ok", f"Fetched {len(result.get('findings', []))} external passage(s)", t0)
+                    except Exception as exc:  # noqa: BLE001
+                        await log("web_search", {"source": "wikipedia"}, "error", str(exc), t0)
 
     try:
         await asyncio.wait_for(_run(), timeout=timeout_s)

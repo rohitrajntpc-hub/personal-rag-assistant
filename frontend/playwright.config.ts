@@ -1,4 +1,5 @@
-﻿import { defineConfig, devices } from '@playwright/test';
+﻿import { existsSync } from 'node:fs';
+import { defineConfig, devices } from '@playwright/test';
 
 function assertSafeE2EDatabase(url: string): void {
   let parsed: URL;
@@ -9,17 +10,20 @@ function assertSafeE2EDatabase(url: string): void {
   }
   const dbName = parsed.pathname.replace(/^\//, '');
   const ok = dbName === 'rag_assistant_test' || dbName.startsWith('rag_assistant_test_');
-  if (!ok) {
+  if (!/^postgresql(?:\+asyncpg|\+psycopg)?:$/.test(parsed.protocol) || !ok) {
     throw new Error(
       `Refusing to run Playwright against non-test database "${dbName}". Use a dedicated rag_assistant_test* database.`,
     );
   }
 }
 
-// Keep Playwright browser downloads on D: (safe local cache path)
-if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
-  process.env.PLAYWRIGHT_BROWSERS_PATH = 'D:\\dev-cache\\playwright';
+const windowsBrowserCache = 'D:\\dev-cache\\playwright';
+if (process.platform === 'win32' && !process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(windowsBrowserCache)) {
+  process.env.PLAYWRIGHT_BROWSERS_PATH = windowsBrowserCache;
 }
+const python = process.env.E2E_PYTHON ?? (
+  process.platform === 'win32' ? '..\\.venv\\Scripts\\python.exe' : '../.venv/bin/python'
+);
 
 const apiPort = Number(process.env.E2E_API_PORT || 8101);
 const webPort = Number(process.env.E2E_WEB_PORT || 5176);
@@ -34,6 +38,7 @@ const e2eRedisUrl = process.env.E2E_REDIS_URL || 'redis://127.0.0.1:6379/15';
 const e2eUploadDir = process.env.E2E_UPLOAD_DIR || '../uploads/qa_e2e';
 
 assertSafeE2EDatabase(e2eDbUrl);
+assertSafeE2EDatabase(e2eDbUrlSync);
 
 export default defineConfig({
   testDir: './e2e',
@@ -53,7 +58,7 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
     {
-      command: `cmd /c "..\\.venv\\Scripts\\python.exe -m alembic upgrade head && ..\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port ${apiPort}"`,
+      command: `"${python}" -m alembic upgrade head && "${python}" -m uvicorn app.main:app --host 127.0.0.1 --port ${apiPort}`,
       cwd: '../backend',
       url: `${apiOrigin}/health`,
       reuseExistingServer: false,
@@ -80,12 +85,12 @@ export default defineConfig({
       },
     },
     {
-      command: `npm run dev -- --host 127.0.0.1 --port ${webPort} --strictPort`,
+      command: `npm run dev -- --mode e2e --host 127.0.0.1 --port ${webPort} --strictPort`,
       cwd: '.',
       url: webOrigin,
       env: {
         ...process.env,
-        VITE_API_TARGET: process.env.VITE_API_TARGET || apiOrigin,
+        VITE_API_TARGET: apiOrigin,
       },
       reuseExistingServer: false,
       timeout: 60_000,

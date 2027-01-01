@@ -101,6 +101,8 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_use_tls: bool = True
     app_base_url: str = "http://localhost:5173"
+    # Optional news API key for fetching recent news (set in production dashboard; empty = disabled).
+    news_api_key: str = ""
 
     @field_validator("database_url", mode="before")
     @classmethod

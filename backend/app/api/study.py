@@ -23,6 +23,9 @@ class StudyGenerateRequest(BaseModel):
     count: int = Field(default=6, ge=2, le=20)
     difficulty: str = Field(default="medium", pattern="^(easy|medium|hard)$")
     language: str = Field(default="en", pattern="^(en|hi)$")
+    # When True, also use the user's uploaded documents if available; off by default
+    # for general-topic study mode (see chat_service relevance filtering).
+    use_documents: bool = Field(default=False, ge=0, le=1)
 
 
 class ReviewRequest(BaseModel):
@@ -70,18 +73,54 @@ async def generate_study(payload: StudyGenerateRequest, user: User = Depends(get
         if parsed:
             rows = (await db.execute(select(Document.id).where(Document.user_id == user.id, Document.deleted_at.is_(None), Document.id.in_(parsed)))).scalars().all()
             owned_ids = [str(r) for r in rows]
-        if not owned_ids:
+        if not owned_ids and payload.use_documents:
             raise HTTPException(status_code=404, detail="No selected documents were found")
+    # If user didn't select documents and isn't forcing doc usage, search chunks anyway
+    # (the retrieval service will filter based on relevance/intent; if no chunks found, we'll
+    # fall back to LLM-generated study items with web references).
     chunks = await search_chunks(db, user.id, payload.topic, mode="hybrid", top_k=payload.count, document_ids=owned_ids or None)
-    if not chunks:
-        raise HTTPException(status_code=400, detail="No relevant document content found for this topic")
-    items = _make_items(payload.kind, payload.topic, chunks, payload.count)
-    citations = [{"index": i + 1, "document_id": c.document_id, "filename": c.filename, "page_number": c.page_number, "chunk_id": c.chunk_id, "snippet": c.text[:260], "score": c.score} for i, c in enumerate(chunks[:payload.count])]
-    answer_text = "\n\n".join(
-        f"[{index}] **Source (p. {item['source']['page_number']}):** {item['answer']}"
-        for index, item in enumerate(items, start=1)
-    )
-    verification = verify_answer(answer_text, chunks[:payload.count], citations)
+    if not chunks and not payload.use_documents:
+        # No document chunks found for a general topic; generate study items from LLM knowledge
+        # with web references. We'll still create a deck but mark it as knowledge-based.
+        pass
+    if chunks:
+        items = _make_items(payload.kind, payload.topic, chunks, payload.count)
+        citations = [{"index": i + 1, "document_id": c.document_id, "filename": c.filename, "page_number": c.page_number, "chunk_id": c.chunk_id, "snippet": c.text[:260], "score": c.score} for i, c in enumerate(chunks[:payload.count])]
+        answer_text = "\n\n".join(
+            f"[{index}] **Source (p. {item['source']['page_number']}):** {item['answer']}"
+            for index, item in enumerate(items, start=1)
+        )
+        verification = verify_answer(answer_text, chunks[:payload.count], citations)
+    else:
+        # No document chunks: generate from LLM knowledge with a note about source
+        from app.services.llm_service import llm_service
+        if llm_service.is_configured():
+            prompt = (
+                f"Create a study guide for the topic: {payload.topic}. "
+                "Output in Markdown with sections: explanation, key concepts, example, revision notes, "
+                "and 5 multiple-choice questions with answers. "
+                "State clearly that this is general knowledge, not from the user's uploaded documents. "
+                "Use 'Sources: General model knowledge' for all citations."
+            )
+            system = (
+                "You are a helpful educational assistant. Provide clear, accurate educational content. "
+                "State when content is from general knowledge rather than source documents. "
+                "Generate exactly 5 MCQs with answers and explanations."
+            )
+            try:
+                res = await llm_service.complete(prompt, system=system, max_tokens=1500, timeout_override=30.0)
+                answer_text = res.text
+                # Create minimal citations indicating general knowledge
+                citations = [{"index": i, "document_id": "general", "filename": "General Knowledge", "page_number": 0, "chunk_id": f"gen-{i}", "snippet": "General knowledge", "score": 1.0} for i in range(1, 6)]
+                verification = verify_answer(answer_text, [], citations)
+            except Exception:
+                answer_text = f"# Study Topic: {payload.topic}\n\nGeneral knowledge overview could not be generated. Please configure an LLM API key or upload relevant documents."
+                citations = []
+                verification = {"evidence": [], "coverage_score": 0.0, "retrieval_confidence": 0.0, "unsupported": [], "conflicts": [], "information_unavailable": True, "summary": "", "claims": []}
+        else:
+            answer_text = f"# Study Topic: {payload.topic}\n\nGeneral knowledge overview could not be generated. Please configure an LLM API key or upload relevant documents."
+            citations = []
+            verification = {"evidence": [], "coverage_score": 0.0, "retrieval_confidence": 0.0, "unsupported": [], "conflicts": [], "information_unavailable": True, "summary": "", "claims": []}
     deck = StudyDeck(
         user_id=user.id,
         title=f"{payload.kind.title()}: {payload.topic}"[:250],
@@ -89,7 +128,7 @@ async def generate_study(payload: StudyGenerateRequest, user: User = Depends(get
         language=payload.language,
         difficulty=payload.difficulty,
         document_ids=owned_ids,
-        items=items,
+        items=items if chunks else [],
         source_citations=citations,
     )
     db.add(deck)

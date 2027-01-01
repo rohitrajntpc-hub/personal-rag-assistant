@@ -97,6 +97,42 @@ async def sync_action_items_from_text(
     return created
 
 
+async def _fetch_news_for_topic(topic: str, news_api_key: str | None) -> list[dict]:
+    """Fetch recent news articles for a given topic.
+
+    Returns list of dicts with title, source, date, url. Empty list if no news or no key.
+    """
+    if not news_api_key:
+        return []
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                "https://newsapi.org/v2/everything",
+                params={
+                    "q": topic,
+                    "language": "en",
+                    "pageSize": 3,
+                    "apiKey": news_api_key,
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            articles = data.get("articles", [])
+            results = []
+            for a in articles:
+                published = a.get("publishedAt", "")
+                results.append({
+                    "title": a.get("title", ""),
+                    "source": a.get("source", {}).get("name", ""),
+                    "date": published[:10] if published else "",
+                    "url": a.get("url", ""),
+                })
+            return results
+    except Exception:  # pragma: no cover
+        return []
+
+
 async def generate_briefing(
     db: AsyncSession, user_id: uuid.UUID, *, period: str = "daily"
 ) -> Briefing:
@@ -154,6 +190,22 @@ async def generate_briefing(
     )).scalar_one()
 
     pending_items = [a for a in open_actions if a.due_hint]
+    # Fetch news for each recently mentioned topic (from document filenames or action items)
+    news_by_topic: dict[str, list[dict]] = {}
+    if settings.news_api_key:
+        for d in recent_docs[:5]:
+            topic = d.filename.split(".", 1)[0][:60]
+            news = await _fetch_news_for_topic(topic, settings.news_api_key)
+            if news:
+                news_by_topic[topic] = news
+        # Also check action item texts for topics
+        for a in open_actions[:5]:
+            topic = a.text[:60]
+            if topic not in news_by_topic:
+                news = await _fetch_news_for_topic(topic, settings.news_api_key)
+                if news:
+                    news_by_topic[topic] = news
+
     sections = {
         "recent_documents": [{"id": str(d.id), "filename": d.filename, "status": d.status} for d in recent_docs[:10]],
         "open_actions": [{"id": str(a.id), "text": a.text, "due_hint": a.due_hint, "status": a.status} for a in open_actions[:15]],
@@ -161,6 +213,7 @@ async def generate_briefing(
         "suggested_next_actions": [
             f"Review: {a.text}" for a in open_actions[:5]
         ] or ["Upload a document or ask a question to start building your workspace."],
+        "news_by_topic": news_by_topic,
     }
     lines = [f"# {'Daily' if period == 'daily' else 'Weekly'} briefing", ""]
     lines.append("## Recent documents")
@@ -171,6 +224,16 @@ async def generate_briefing(
     lines.extend([f"- {a.text} ({a.due_hint})" for a in pending_items[:10]] or ["- No dated pending items."])
     lines.append("\n## Suggested next actions")
     lines.extend([f"- {s}" for s in sections["suggested_next_actions"][:5]])
+    # News section
+    lines.append("\n## Recent news")
+    if sections.get("news_by_topic"):
+        for topic, articles in sections["news_by_topic"].items():
+            lines.append(f"### {topic}")
+            for art in articles:
+                date_str = art.get("date", "")
+                lines.append(f"- [{art['title']}]({art['url']}) ({art['source']} {date_str or ''})")
+    else:
+        lines.append("- No news API key configured; enable NEWS_API_KEY in environment for topic-based news.")
     markdown = "\n".join(lines)
 
     briefing = Briefing(
